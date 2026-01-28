@@ -1,0 +1,107 @@
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+from datetime import datetime, timedelta
+
+# -------------------------------
+# 1. Configuração da Página
+# -------------------------------
+st.set_page_config(
+    page_title="Sustentabilidade 2026 - Gestão de Contratos",
+    page_icon="🌿",
+    layout="wide"
+)
+
+# -------------------------------
+# 2. Carregamento de Dados
+# -------------------------------
+@st.cache_data
+def load_data():
+    file_path = "contratos - Sustentabilidade 2026.xlsx"
+    df = pd.read_excel(file_path)
+    # Limpeza básica
+    df.columns = df.columns.str.strip()
+    for col in ["Inicio Vigência", "Fim Vigência"]:
+        df[col] = pd.to_datetime(df[col], errors='coerce')
+    df["Dias para Vencer"] = pd.to_numeric(df["Dias para Vencer"], errors='coerce')
+    return df
+
+try:
+    df = load_data()
+except Exception as e:
+    st.error(f"Erro ao carregar o arquivo Excel: {e}")
+    st.stop()
+
+# -------------------------------
+# 3. Barra Lateral (Filtros e Tema)
+# -------------------------------
+st.sidebar.image("https://cdn-icons-png.flaticon.com/512/1087/1087080.png", width=100)
+st.sidebar.title("Painel de Controle")
+
+# Filtros
+status_list = df["Status"].unique().tolist()
+selected_status = st.sidebar.multiselect("Filtrar por Status", status_list, default=status_list)
+
+contractor_list = df["Contratado"].unique().tolist()
+selected_contractor = st.sidebar.multiselect("Filtrar por Fornecedor", contractor_list)
+
+# Lógica de Filtro
+filtered_df = df[df["Status"].isin(selected_status)]
+if selected_contractor:
+    filtered_df = filtered_df[filtered_df["Contratado"].isin(selected_contractor)]
+
+# -------------------------------
+# 4. Cabeçalho e KPIs
+# -------------------------------
+st.title("📊 Dashboard de Contratos - Sustentabilidade 2026")
+st.markdown("---")
+
+# Cálculos de KPIs
+total_c = len(filtered_df)
+vencidos = len(filtered_df[filtered_df["Status"] == "Vencido"])
+# Alerta: Vencendo em menos de 30 dias
+vencendo_30 = len(filtered_df[(filtered_df["Dias para Vencer"] > 0) & (filtered_df["Dias para Vencer"] <= 30)])
+
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Total de Contratos", total_c)
+c2.metric("Contratos Vencidos", vencidos, delta=f"{(vencidos/total_c)*100:.1f}%" if total_c > 0 else 0, delta_color="inverse")
+c3.metric("Atenção (Próx. 30 dias)", vencendo_30, delta_color="off")
+c4.metric("Dias Médios p/ Vencer", f"{filtered_df['Dias para Vencer'].mean():.0f}" if total_c > 0 else 0)
+
+# -------------------------------
+# 5. Organização em Abas
+# -------------------------------
+tab_graficos, tab_lista = st.tabs(["📈 Visão Gráfica", "📋 Listagem Detalhada"])
+
+with tab_graficos:
+    col_left, col_right = st.columns(2)
+    
+    with col_left:
+        # Gráfico de Pizza (Status)
+        fig_pizza = px.pie(filtered_df, names="Status", title="Distribuição por Status", hole=0.4,
+                           color_discrete_sequence=px.colors.qualitative.Pastel)
+        st.plotly_chart(fig_pizza, use_container_width=True)
+        
+    with col_right:
+        # Top Fornecedores
+        top_forn = filtered_df["Contratado"].value_counts().nlargest(10).reset_index()
+        fig_bar = px.bar(top_forn, x="count", y="Contratado", orientation='h', 
+                         title="Top 10 Fornecedores", labels={'count':'Qtd Contratos'})
+        st.plotly_chart(fig_bar, use_container_width=True)
+
+    # Tendência Temporal
+    trend_df = filtered_df.resample('ME', on='Inicio Vigência').size().reset_index(name='Qtd')
+    fig_line = px.line(trend_df, x='Inicio Vigência', y='Qtd', title="Volume de Novos Contratos por Mês",
+                       markers=True, line_shape="spline")
+    st.plotly_chart(fig_line, use_container_width=True)
+
+with tab_lista:
+    st.subheader("Filtro de Dados Brutos")
+    st.dataframe(filtered_df, use_container_width=True, hide_index=True)
+    
+    # Botão de Download
+    csv = filtered_df.to_csv(index=False).encode('utf-8')
+    st.download_button("📥 Baixar Planilha Filtrada (CSV)", csv, "contratos_filtrados.csv", "text/csv")
+
+st.markdown("---")
+st.caption("Desenvolvido para Gestão de Sustentabilidade 2026")
